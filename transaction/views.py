@@ -488,27 +488,71 @@ def get_current_stock_value():
     return total
 
 
-def get_previous_close_stock_value(day_date, allow_live_fallback=True):
+def _read_dayclose_raw_money(close_id, field_names=None):
     """
-    Get the latest previous day's closing stock.
-    If none exists, fall back to live stock only when allow_live_fallback=True.
+    Read DayClose decimals as text without Django's SQLite DecimalField
+    converter. Useful when legacy numbers exceed their model's max_digits.
+
+    This is READ ONLY. Invalid or non-finite stored numbers raise an error
+    with their record ID/field rather than silently becoming zero.
     """
-    try:
-        previous_close = (
-            DayClose.objects.filter(close_date__lt=day_date)
-            .order_by("-close_date")
-            .only("closing_stock_value")
-            .first()
+    if field_names is None:
+        field_names = (
+            "purchases_value", "sales_excl_vat", "sales_incl_vat",
+            "vat_total", "cogs", "gross_profit",
+            "cash_total", "ebt_total", "card_total",
+            "debt_total", "total_sales",
         )
 
-        if previous_close:
-            value = safe_decimal(previous_close.closing_stock_value)
-            if value < Decimal("0.00"):
-                return Decimal("0.00")
-            return value
+    quote = connection.ops.quote_name
+    columns = [
+        "CAST(%s AS TEXT)" % quote(DayClose._meta.get_field(name).column)
+        for name in field_names
+    ]
+    sql = (
+        "SELECT %s FROM %s WHERE %s = %%s"
+        % (
+            ", ".join(columns),
+            quote(DayClose._meta.db_table),
+            quote(DayClose._meta.pk.column),
+        )
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(sql, [close_id])
+        raw_row = cursor.fetchone()
 
-    except Exception as e:
-        print("get_previous_close_stock_value error:", e)
+    if raw_row is None:
+        raise DayClose.DoesNotExist("DayClose ID %s not found" % close_id)
+
+    values = {}
+    for name, raw in zip(field_names, raw_row):
+        try:
+            value = Decimal(str(raw if raw is not None else "0"))
+            if not value.is_finite():
+                raise InvalidOperation("Non-finite decimal")
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError(
+                "DayClose ID %s has an invalid %s value: %r" %
+                (close_id, name, raw)
+            ) from exc
+        values[name] = value
+    return values
+
+
+def get_previous_close_stock_value(day_date, allow_live_fallback=True):
+    """Return the previous saved closing stock without unsafe ORM conversion."""
+    previous_close_id = (
+        DayClose.objects.filter(close_date__lt=day_date)
+        .order_by("-close_date")
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+    if previous_close_id is not None:
+        value = _read_dayclose_raw_money(
+            previous_close_id, ("closing_stock_value",)
+        )["closing_stock_value"]
+        return max(value, Decimal("0.00"))
 
     if allow_live_fallback:
         return get_current_stock_value()
@@ -619,10 +663,18 @@ def calculate_day_stock_summary(day_date):
 
 def build_stock_report_rows(start_date=None, end_date=None):
     """
-    Rebuild the displayed report as a running chain.
-    This protects the view even if an old DayClose row had a wrong opening stock.
+    Read report metadata with ORM and money values as raw SQLite text.
+    This avoids a DecimalField conversion crash in legacy DayClose rows.
+    Preserves all stored records and existing running-stock calculations.
     """
-    qs = DayClose.objects.select_related("closed_by").order_by("close_date")
+    from decimal import localcontext
+
+    # IMPORTANT: do not materialize all DayClose decimal columns in Django.
+    qs = (
+        DayClose.objects.select_related("closed_by")
+        .only("id", "close_date", "closed_at", "note", "transaction_count", "closed_by")
+        .order_by("close_date")
+    )
 
     if start_date and end_date:
         if end_date < start_date:
@@ -635,27 +687,24 @@ def build_stock_report_rows(start_date=None, end_date=None):
 
     rows = list(qs)
 
-    # Baseline opening for the first displayed row:
-    # previous close before the range, or live stock if nothing exists.
-    baseline_opening = None
-    if rows:
-        first_date = rows[0].close_date
-        baseline_opening = get_previous_close_stock_value(first_date, allow_live_fallback=True)
-
+    baseline_opening = (
+        get_previous_close_stock_value(rows[0].close_date, allow_live_fallback=True)
+        if rows else Decimal("0.00")
+    )
+    running_opening = baseline_opening
     rebuilt = []
-    running_opening = baseline_opening if baseline_opening is not None else Decimal("0.00")
 
     for row in rows:
-        opening = safe_decimal(running_opening)
-        purchases = safe_decimal(row.purchases_value)
-        cogs = safe_decimal(row.cogs)
+        numbers = _read_dayclose_raw_money(row.pk)
+        opening = running_opening
+        purchases = numbers["purchases_value"]
+        cogs = numbers["cogs"]
 
-        sales_excl_vat = safe_decimal(row.sales_excl_vat)
-        sales_incl_vat = safe_decimal(row.sales_incl_vat)
-        vat_total = safe_decimal(row.vat_total)
-        gross_profit = safe_decimal(row.gross_profit)
-
-        closing = (opening + purchases - cogs).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        with localcontext() as ctx:
+            ctx.prec = 60
+            closing = (opening + purchases - cogs).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
         if closing < Decimal("0.00"):
             closing = Decimal("0.00")
 
@@ -663,23 +712,22 @@ def build_stock_report_rows(start_date=None, end_date=None):
             close_date=row.close_date,
             opening_stock_value=opening,
             purchases_value=purchases,
-            sales_excl_vat=sales_excl_vat,
-            sales_incl_vat=sales_incl_vat,
-            vat_total=vat_total,
+            sales_excl_vat=numbers["sales_excl_vat"],
+            sales_incl_vat=numbers["sales_incl_vat"],
+            vat_total=numbers["vat_total"],
             cogs=cogs,
-            gross_profit=gross_profit,
+            gross_profit=numbers["gross_profit"],
             closing_stock_value=closing,
             closed_by=row.closed_by,
             closed_at=row.closed_at,
             note=row.note,
-            cash_total=safe_decimal(row.cash_total),
-            ebt_total=safe_decimal(row.ebt_total),
-            card_total=safe_decimal(row.card_total),
-            debt_total=safe_decimal(row.debt_total),
-            total_sales=safe_decimal(row.total_sales),
+            cash_total=numbers["cash_total"],
+            ebt_total=numbers["ebt_total"],
+            card_total=numbers["card_total"],
+            debt_total=numbers["debt_total"],
+            total_sales=numbers["total_sales"],
             transaction_count=row.transaction_count,
         ))
-
         running_opening = closing
 
     return rebuilt
