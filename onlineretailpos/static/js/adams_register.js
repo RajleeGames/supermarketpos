@@ -14,9 +14,24 @@
   let uncertain = false;
   const notice = document.createElement('div');
   notice.setAttribute('role','status'); notice.setAttribute('aria-live','polite');
-  notice.className='alert alert-info py-2 mb-2'; notice.textContent='Scanner ready. Scan into Barcode; search by name above.';
-  form.parentNode.insertBefore(notice,form);
-  function message(text, error) { notice.className='alert '+(error?'alert-danger':'alert-info')+' py-2 mb-2'; notice.textContent=text; if(error){try{if(typeof playStockAlert==='function')playStockAlert();}catch(e){}} }
+  notice.className = 'alert alert-danger py-2 mb-2 d-none';
+notice.style.width = '100%';
+form.insertBefore(notice, form.firstChild);
+
+function message(text, error) {
+    notice.className = error
+        ? 'alert alert-danger py-2 mb-2'
+        : 'd-none';
+
+    notice.textContent = error ? text : '';
+
+    if (error) {
+        try {
+            if (typeof playStockAlert === 'function')
+                playStockAlert();
+        } catch (e) {}
+    }
+}
   function focusScanner(){if(document.activeElement===document.body||document.activeElement===scan||document.activeElement===search)scan.focus();}
   function setText(id,v){const el=document.getElementById(id);if(el)el.textContent=v;}
   function money(v){return currency+' '+(v??'0.00');}
