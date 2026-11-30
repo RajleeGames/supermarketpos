@@ -197,10 +197,12 @@
                     <span class="menu-text">End Day</span>
                 </a>
 
-                <a class="nav-link" href="{% url 'stock_adjustment' %}">
+                {% if user.is_superuser or user.is_staff and perms.inventory.change_product %}
+<a class="nav-link" href="{% url 'stock_adjustment' %}">
                     <i class="fas fa-box-open"></i>
                     <span class="menu-text">Expired / Damaged</span>
                 </a>
+{% endif %}
             </li>
 
             <hr class="sidebar-divider">
@@ -249,6 +251,16 @@
 
             <hr class="sidebar-divider">
 
+            {% if user.is_superuser or user.is_staff and perms.inventory.change_product %}
+            <div class="sidebar-heading">Inventory Management</div>
+            <li class="nav-item">
+                <a class="nav-link" href="{% url 'stock_movement' %}"><i class="fas fa-history"></i><span class="menu-text">Stock Movement</span></a>
+                <a class="nav-link" href="{% url 'zero_stock' %}"><i class="fas fa-box-open"></i><span class="menu-text">Zero Stock</span></a>
+                <a class="nav-link" href="{% url 'stock_control' %}"><i class="fas fa-clipboard-check"></i><span class="menu-text">Stock Control</span></a>
+                <a class="nav-link" href="{% url 'inventory_history' %}"><i class="fas fa-list"></i><span class="menu-text">Inventory History</span></a>
+            </li>
+            <hr class="sidebar-divider">
+            {% endif %}
             <div class="sidebar-heading">
                 Other
             </div>
@@ -259,10 +271,12 @@
                     <span class="menu-text">Price Lookup</span>
                 </a>
 
-                <a class="nav-link" href="{% url 'inventory_add' %}">
+                {% if user.is_superuser or user.is_staff and perms.inventory.change_product %}
+<a class="nav-link" href="{% url 'inventory_add' %}">
                     <i class="fas fa-dolly"></i>
                     <span class="menu-text">Add Inventory</span>
                 </a>
+{% endif %}
             </li>
 
             <hr class="sidebar-divider">

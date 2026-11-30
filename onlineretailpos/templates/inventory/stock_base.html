@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Inventory Control | Adams Mini{% endblock %}
+{% block content %}
+<style>
+.inv-tool{width:100%;padding:12px 16px;color:#344054}.inv-tool h2{font-size:23px;font-weight:600;color:#243447}.inv-tool .card{border:1px solid #e3e8ee;border-radius:8px;box-shadow:none}.inv-tool .table{font-size:13px;color:#344054}.inv-tool .table th{white-space:nowrap;background:#f4f7fa;font-weight:600}.inv-tool .form-control{font-size:14px}.inv-tool .metric{padding:14px;min-width:145px;flex:1;background:#fff;border:1px solid #e3e8ee;border-radius:7px}.inv-tool .metric span{display:block;font-size:12px;color:#687787}.inv-tool .metric strong{font-size:22px;font-weight:600}.inv-tool .metrics{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}.inv-tool .filter{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.inv-tool .filter>*{max-width:100%}.inv-tool .filter label{font-size:12px;margin-bottom:2px;display:block}.inv-tool .small-note{font-size:12px;color:#677786}.inv-tool .count-input{max-width:105px}.inv-tool .table td{vertical-align:middle}.inv-tool .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.inv-tool .badge{font-size:11px}.inv-tool .progress{height:8px}.inv-tool input[type=search]{min-width:230px}@media(max-width:600px){.inv-tool{padding:8px}.inv-tool .filter>*{width:100%}.inv-tool input[type=search]{min-width:0}}
+@media print{.inv-tool form,.inv-tool .btn,.inv-tool .pagination{display:none!important}}
+</style>
+<div class="inv-tool">
+{% for message in messages %}<div class="alert alert-{{ message.tags|default:'info' }}">{{ message }}</div>{% endfor %}
+{% block inventory_content %}{% endblock %}
+</div>
+<script>
+(function(){const input=document.querySelector('[data-auto-search]');if(!input)return;let timer;input.addEventListener('input',function(){clearTimeout(timer);timer=setTimeout(()=>input.form.submit(),450)});input.addEventListener('keydown',function(e){if(e.key==='Enter'){clearTimeout(timer);}});if(input.value){input.focus();try{input.setSelectionRange(input.value.length,input.value.length)}catch(e){}}else{input.focus()}})();
+</script>
+{% endblock %}

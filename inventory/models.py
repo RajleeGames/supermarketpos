@@ -435,3 +435,4 @@ class InventoryHistory(models.Model):
 
     def __str__(self):
         return f"{self.product.name} - {self.added_qty} added on {self.timestamp}"
+from .stock_audit_models import StockCountSession, StockCountLine, StockCountEvent  # noqa: F401

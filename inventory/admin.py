@@ -7,7 +7,8 @@ from django.utils.html import format_html
 from import_export.admin import ImportExportModelAdmin
 from import_export import resources
 
-from .models import Product, Department, Tax, Supplier
+from .models import Product, Department, Tax, Supplier, InventoryHistory
+from django.db import transaction as db_transaction
 
 
 # ------------------------------
@@ -65,7 +66,6 @@ class ProductAdmin(ImportExportModelAdmin):
 
     list_editable = (
         "sales_price",
-        "qty",
         "low_stock_threshold",
         "is_vat_applicable",
     )
@@ -75,6 +75,25 @@ class ProductAdmin(ImportExportModelAdmin):
     ordering = ("-qty", "name")
 
     readonly_fields = ()
+
+    def get_readonly_fields(self, request, obj=None):
+        return ('qty',) if obj else ()
+
+    def has_import_permission(self, request):
+        # Legacy bulk import bypasses quantity history; use controlled inventory additions.
+        return False
+
+    @db_transaction.atomic
+    def save_model(self, request, obj, form, change):
+        if change:
+            fields = [f.name for f in obj._meta.concrete_fields if not f.primary_key and f.name != 'qty' and f.name in form.changed_data]
+            if fields:
+                obj.save(update_fields=fields)
+        else:
+            super().save_model(request, obj, form, change)
+            if obj.qty:
+                InventoryHistory.objects.create(product=obj, added_by=request.user, previous_qty=0, added_qty=obj.qty, total_qty=obj.qty, unit_cost=obj.cost_price, total_cost=obj.cost_price*obj.qty, reference='Initial stock on product creation')
+
 
     def low_stock_indicator(self, obj):
         """

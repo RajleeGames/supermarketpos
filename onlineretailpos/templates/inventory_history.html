@@ -1,83 +1,83 @@
-{% extends 'base.html' %}
-
-{% block title %}
-Inventory History | Online Retail POS
-{% endblock %}
-
-{% block nav-item %}
-<div class="mb-0 font-weight-bold h5 text-gray-500 text-uppercase p-3">Inventory History</div>
-{% endblock %}
-
-{% block content %}
-<div class="col-lg-12 mt-2">
-    <div class="card shadow">
-        <div class="card-header py-3 d-flex justify-content-between align-items-center">
-            <h6 class="m-0 font-weight-bold text-primary h3">Inventory Addition History</h6>
-            {% if product %}
-                <span class="badge bg-info text-dark">Product: {{ product.name }}</span>
-            {% endif %}
-        </div>
-        <div class="card-body table-responsive">
-            <table class="table table-striped table-bordered h6 text-gray-900">
-                <thead class="thead-light">
-                    <tr>
-                        <th>Product</th>
-                        <th>Previous Qty</th>
-                        <th>Added Qty</th>
-                        <th>Total Qty</th>
-                        <th>Added By</th>
-                        <th>Phone Number</th>
-                        <th>Date & Time</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for record in history %}
-                    <tr>
-                        <td>{{ record.product.name }}</td>
-                        <td>{{ record.previous_qty }}</td>
-                        <td>{{ record.added_qty }}</td>
-                        <td>{{ record.total_qty }}</td>
-                        <td>
-                            {% if record.added_by %}
-                                {{ record.added_by.username }}
-                            {% else %}
-                                Unknown
-                            {% endif %}
-                        </td>
-                        <td>{{ record.phone_number }}</td>
-                        <td>{{ record.timestamp|date:"d-m-Y H:i:s" }}</td>
-                    </tr>
-                    {% empty %}
-                    <tr>
-                        <td colspan="7" class="text-center">No inventory history found.</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-
-            <!-- Pagination controls -->
-            {% if history.has_other_pages %}
-            <nav aria-label="Page navigation">
-                <ul class="pagination justify-content-center">
-                    {% if history.has_previous %}
-                        <li class="page-item">
-                            <a class="page-link" href="?page={{ history.previous_page_number }}" aria-label="Previous">&laquo;</a>
-                        </li>
-                    {% endif %}
-                    {% for num in history.paginator.page_range %}
-                        <li class="page-item {% if history.number == num %}active{% endif %}">
-                            <a class="page-link" href="?page={{ num }}">{{ num }}</a>
-                        </li>
-                    {% endfor %}
-                    {% if history.has_next %}
-                        <li class="page-item">
-                            <a class="page-link" href="?page={{ history.next_page_number }}" aria-label="Next">&raquo;</a>
-                        </li>
-                    {% endif %}
-                </ul>
-            </nav>
-            {% endif %}
-        </div>
+{% extends 'inventory/stock_base.html' %}
+{% load humanize %}
+{% block title %}Inventory History | Adams Mini{% endblock %}
+{% block inventory_content %}
+<style>
+.history-panel{max-width:1500px;margin:0 auto}.history-panel h2{margin:0 0 4px}.history-panel .history-filter{display:grid;grid-template-columns:minmax(200px,2fr) minmax(130px,1fr) minmax(130px,1fr) minmax(135px,1fr) auto;gap:10px;align-items:end}.history-panel label{font-size:12px;color:#59697a;margin-bottom:4px}.history-panel .filter-actions{display:flex;gap:6px;flex-wrap:wrap}.history-panel .history-summary{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.history-panel .history-summary .metric{flex:0 1 240px}.history-panel .table{margin:0}.history-panel .table td,.history-panel .table th{padding:11px 12px}.history-panel .table td:first-child{min-width:220px}.history-panel .barcode{display:block;font-size:11px;color:#718096;overflow-wrap:anywhere}.history-panel .qty-added{color:#13754b;font-weight:600}.history-panel .page-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:14px}.history-panel .page-nav .btn{white-space:nowrap}.history-panel .table-responsive{border-top:1px solid #e3e8ee}.history-panel .status-line{min-height:18px;font-size:12px;color:#64748b}.history-panel input[type=search]{min-width:0}.history-panel .scope{font-size:13px;margin:8px 0}.history-panel .nowrap{white-space:nowrap}@media(max-width:1150px){.history-panel .history-filter{grid-template-columns:repeat(2,minmax(0,1fr))}.history-panel .history-filter .search-field{grid-column:1/-1}}@media(max-width:560px){.history-panel .history-filter{grid-template-columns:1fr}.history-panel .history-filter .search-field{grid-column:auto}.history-panel .history-summary .metric{flex:1 1 120px}}
+</style>
+<section class="history-panel">
+  <h2>Inventory History</h2>
+  <p class="small-note mb-3">Track stock received, quantities and the employee responsible for each addition.</p>
+  {% if product %}<div class="scope">Showing history for <strong>{{ product.name }}</strong> &middot; <a href="{{ history_url }}">View all products</a></div>{% endif %}
+  <div class="card p-3">
+    <form id="history-filter" class="history-filter" action="{{ history_url }}" method="get">
+      {% if product %}<input type="hidden" name="p" value="{{ product.pk }}">{% endif %}
+      <div class="search-field"><label for="history-q">Product / barcode</label><div class="input-group"><div class="input-group-prepend"><span class="input-group-text bg-white"><i class="fas fa-search" aria-hidden="true"></i></span></div><input id="history-q" class="form-control" type="search" name="q" value="{{ q }}" placeholder="Scan barcode or type product name" autocomplete="off"></div></div>
+      <div><label for="history-start">From date</label><input id="history-start" class="form-control" type="date" name="start" value="{{ start }}"></div>
+      <div><label for="history-end">To date</label><input id="history-end" class="form-control" type="date" name="end" value="{{ end }}"></div>
+      <div><label for="history-employee">Added by</label><select id="history-employee" class="form-control" name="employee"><option value="">All employees</option>{% for pk, name in employees %}<option value="{{ pk }}" {% if employee == pk|stringformat:'s' %}selected{% endif %}>{{ name }}</option>{% endfor %}<option value="unknown" {% if employee == 'unknown' %}selected{% endif %}>Unknown user</option></select></div>
+      <div class="filter-actions"><button type="submit" class="btn btn-primary">Filter</button><a class="btn btn-outline-secondary" href="{{ history_url }}{% if product %}?p={{ product.pk }}{% endif %}">Reset</a></div>
+    </form>
+    <div id="history-status" class="status-line mt-2" role="status" aria-live="polite"></div>
+  </div>
+  <div id="history-results" aria-live="polite" aria-busy="false">
+    {% for error in errors %}<div class="alert alert-warning mt-3 mb-0" role="alert">{{ error }}</div>{% endfor %}
+    <div class="history-summary">
+      <div class="metric"><span>Matching stock additions</span><strong>{{ history.paginator.count|intcomma }}</strong></div>
+      <div class="metric"><span>Total units added (filtered)</span><strong>{{ total_units|intcomma }}</strong></div>
     </div>
-</div>
+    <div class="card">
+      <div class="px-3 py-3 d-flex justify-content-between flex-wrap align-items-center"><span style="font-weight:600">Stock addition records</span><span class="small-note">Newest first &middot; 25 per page</span></div>
+      <div class="table-responsive"><table class="table table-hover">
+        <thead><tr><th>Product / barcode</th><th class="text-right">Previous qty</th><th class="text-right">Added qty</th><th class="text-right">Stock after addition</th><th>Added by</th><th>Phone</th><th>Date &amp; time</th><th></th></tr></thead>
+        <tbody>{% for row in history %}<tr>
+          <td>{{ row.product.name }}<span class="barcode">{{ row.product.barcode }}</span></td>
+          <td class="text-right">{{ row.previous_qty|intcomma }}</td><td class="text-right qty-added">{{ row.added_qty|intcomma }}</td><td class="text-right">{{ row.total_qty|intcomma }}</td>
+          <td>{{ row.added_by.username|default:'—' }}</td><td>{{ row.phone_number|default:'—' }}</td><td class="nowrap">{{ row.timestamp|date:'d M Y' }}<span class="barcode">{{ row.timestamp|time:'H:i:s' }}</span></td>
+          <td><a class="btn btn-sm btn-outline-secondary" href="{% url 'stock_movement' %}?p={{ row.product_id }}">Movement</a></td>
+        </tr>{% empty %}<tr><td colspan="8" class="text-center py-5 text-muted">No inventory additions match these filters.</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <div class="page-nav"><span class="small-note">{% if history.paginator.count %}Showing {{ history.start_index }}–{{ history.end_index }} of {{ history.paginator.count|intcomma }} &middot; {% endif %}Page {{ history.number }} of {{ history.paginator.num_pages }}</span>
+      <div class="filter-actions">{% if history.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="{{ history_url }}?{{ query_string }}&amp;page=1">First</a><a class="btn btn-sm btn-outline-secondary" href="{{ history_url }}?{{ query_string }}&amp;page={{ history.previous_page_number }}">Previous</a>{% endif %}{% if history.has_next %}<a class="btn btn-sm btn-outline-primary" href="{{ history_url }}?{{ query_string }}&amp;page={{ history.next_page_number }}">Next</a><a class="btn btn-sm btn-outline-secondary" href="{{ history_url }}?{{ query_string }}&amp;page={{ history.paginator.num_pages }}">Last</a>{% endif %}</div></div>
+    </div>
+  </div>
+</section>
+<script>
+(function () {
+  const form = document.getElementById('history-filter');
+  const input = document.getElementById('history-q');
+  const status = document.getElementById('history-status');
+  const results = document.getElementById('history-results');
+  if (!form || !window.fetch || !window.AbortController) return;
+  let timer, controller, generation = 0;
+  function cancel() { clearTimeout(timer); if (controller) controller.abort(); generation++; }
+  function urlForForm() {
+    const url = new URL(form.action, window.location.href);
+    const params = new URLSearchParams(new FormData(form));
+    for (const [key, value] of Array.from(params.entries())) if (!value) params.delete(key);
+    url.search = params.toString(); return url;
+  }
+  async function load() {
+    cancel(); const id = generation; controller = new AbortController();
+    const url = urlForForm(); status.textContent = 'Searching…'; results.setAttribute('aria-busy','true');
+    try {
+      const response = await fetch(url.href, {credentials:'same-origin', signal:controller.signal});
+      if (!response.ok) throw new Error('Request failed');
+      const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+      if (id !== generation) return;
+      const next = doc.getElementById('history-results');
+      if (!next) { window.location.assign(response.url || url.href); return; }
+      results.innerHTML = next.innerHTML;
+      window.history.replaceState(null, '', url.href);
+      status.textContent = 'Results updated';
+    } catch (error) {
+      if (id === generation && error.name !== 'AbortError') status.textContent = 'Search failed. Click Filter to retry.';
+    } finally { if (id === generation) results.setAttribute('aria-busy','false'); }
+  }
+  input.addEventListener('input', function () { cancel(); results.setAttribute('aria-busy','false'); status.textContent = ''; timer = setTimeout(load, 400); });
+  form.addEventListener('submit', function (event) { event.preventDefault(); load(); });
+  form.querySelectorAll('input[type=date],select').forEach(el => el.addEventListener('change', load));
+  input.focus(); try { input.setSelectionRange(input.value.length,input.value.length); } catch (_) {}
+})();
+</script>
 {% endblock %}

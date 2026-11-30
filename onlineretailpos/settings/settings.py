@@ -63,6 +63,7 @@ ALLOWED_HOSTS = [
     "adamsmini.shop",
     "www.adamsmini.shop",
     "31.97.52.238",
+    "192.168.100.107",
 ]
 
 CSRF_TRUSTED_ORIGINS = [
@@ -70,6 +71,7 @@ CSRF_TRUSTED_ORIGINS = [
     "https://www.adamsmini.shop",
     "http://127.0.0.1",
     "http://localhost",
+    "http://192.168.100.107:8000",
 ]
 
 # Automatically allow the computer's current LAN IP.

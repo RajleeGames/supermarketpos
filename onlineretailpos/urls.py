@@ -12,6 +12,7 @@ from django.views.static import serve
 from . import views as views
 from cart import views as cart_views
 from inventory import views as inventory_views
+from inventory import stock_tools
 from transaction import views as transaction_views
 
 
@@ -48,6 +49,9 @@ urlpatterns = [
     # Inventory
     # ============================================================
     path("inventory/", inventory_views.inventoryAdd, name="inventory_add"),
+    path("inventory/zero-stock/", stock_tools.zero_stock, name="zero_stock"),
+    path("inventory/movement/", stock_tools.stock_movement, name="stock_movement"),
+    path("inventory/control/", stock_tools.stock_control, name="stock_control"),
     path("inventory/history/", inventory_views.inventory_history, name="inventory_history"),
     path(
         "inventory/history/<int:product_id>/",

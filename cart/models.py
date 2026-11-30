@@ -9,6 +9,7 @@ from django.db import models
 from colorfield.fields import ColorField
 
 from inventory.models import Product
+from inventory.barcodes import canonical, resolve
 
 getcontext().prec = 28
 
@@ -37,39 +38,10 @@ def _to_decimal(value) -> Decimal:
 
 
 def clean_barcode(value) -> str:
-    """
-    Scanner-safe barcode cleaner.
-
-    Fixes:
-    - spaces
-    - tabs/newlines
-    - hidden scanner characters
-    - Excel-style 12345.0
-    """
-    raw = str(value or "")
-
-    raw = raw.strip()
-    raw = raw.replace("\r", "")
-    raw = raw.replace("\n", "")
-    raw = raw.replace("\t", "")
-    raw = raw.replace(" ", "")
-
-    raw = raw.replace("\ufeff", "")
-    raw = raw.replace("\u200b", "")
-    raw = raw.replace("\u200c", "")
-    raw = raw.replace("\u200d", "")
-
-    raw = "".join(ch for ch in raw if ch.isprintable())
-
-    if raw.endswith(".0") and raw[:-2].isdigit():
-        raw = raw[:-2]
-
-    return raw
-
+    return canonical(value)
 
 def normalize_barcode_compare(value) -> str:
-    raw = clean_barcode(value)
-    return re.sub(r"[^A-Za-z0-9]", "", raw).upper()
+    return canonical(value)
 
 
 # ============================================================
@@ -175,42 +147,7 @@ class Cart:
         return f"{_to_decimal(value):.2f}"
 
     def _find_product_for_barcode(self, barcode):
-        barcode = clean_barcode(barcode)
-
-        if not barcode:
-            return None
-
-        try:
-            product = Product.objects.filter(barcode=barcode).first()
-            if product:
-                return product
-
-            product = Product.objects.filter(barcode__iexact=barcode).first()
-            if product:
-                return product
-
-            norm = normalize_barcode_compare(barcode)
-            norm_no_zero = norm.lstrip("0")
-
-            candidates = (
-                Product.objects.filter(barcode__icontains=barcode[:6])[:50]
-                if len(barcode) >= 6
-                else Product.objects.all()[:200]
-            )
-
-            for product in candidates:
-                db_norm = normalize_barcode_compare(getattr(product, "barcode", ""))
-
-                if db_norm == norm:
-                    return product
-
-                if norm_no_zero and db_norm.lstrip("0") == norm_no_zero:
-                    return product
-
-        except Exception:
-            return None
-
-        return None
+        return resolve(barcode)
 
     def _resolve_tax_pct_and_applicability(self, product) -> Tuple[Decimal, bool]:
         """
@@ -347,7 +284,7 @@ class Cart:
             if qty > available_stock:
                 return {
                     "status": "error",
-                    "message": f"Insufficient stock. Available: {available_stock}",
+                    "message": f"{product.name}: available {available_stock}, requested {qty}.",
                 }
         else:
             available_stock = None

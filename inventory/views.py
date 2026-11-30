@@ -10,6 +10,10 @@ from .models import Product, StockAdjustment
 from .forms import StockAdjustmentForm
 
 from cart.models import Cart
+from .barcodes import resolve
+from .stock_tools import require_manager
+from django.db import transaction as db_transaction
+from django.db.models import F
 import decimal
 
 
@@ -46,7 +50,9 @@ def product_lookup(request):
         if form.is_valid():
             barcode = form.cleaned_data['barcode'].strip()
             try:
-                obj = Product.objects.get(barcode=barcode)
+                obj = resolve(barcode)
+                if obj is None:
+                    raise Product.DoesNotExist
             except Product.DoesNotExist:
                 obj = None
                 notFound = True
@@ -62,7 +68,7 @@ def product_lookup(request):
 @login_required(login_url="/user/login")
 def manualAmount(request, manual_department, amount):
     cart = Cart(request)
-    product = Product.objects.filter(barcode=manual_department).first()
+    product = resolve(manual_department)
     if product:
         amount = round(decimal.Decimal(amount), 2)
         product.barcode = f"{product.barcode}_{amount}".replace(".", "")
@@ -78,6 +84,7 @@ from .models import InventoryHistory
 
 @login_required(login_url="/user/login")
 def inventoryAdd(request):
+    require_manager(request)
     context = {}
 
     if request.method == "POST":
@@ -88,8 +95,12 @@ def inventoryAdd(request):
                 barcode = form.cleaned_data["barcode"].strip()
                 add_qty = int(form.cleaned_data["qty"])
 
-                obj = Product.objects.get(barcode=barcode)
+                obj = resolve(barcode)
+                if obj is None:
+                    raise Product.DoesNotExist
 
+                if add_qty <= 0:
+                    raise ValueError("Quantity must be positive.")
                 previous_qty = int(obj.qty or 0)
                 new_qty = previous_qty + add_qty
 
@@ -104,20 +115,21 @@ def inventoryAdd(request):
                 unit_cost = unit_cost.quantize(decimal.Decimal("0.01"), rounding=decimal.ROUND_HALF_UP)
                 total_cost = (unit_cost * decimal.Decimal(add_qty)).quantize(decimal.Decimal("0.01"), rounding=decimal.ROUND_HALF_UP)
 
-                obj.qty = new_qty
-                obj.save(update_fields=["qty"])
-
-                InventoryHistory.objects.create(
-                    product=obj,
-                    added_by=request.user,
-                    previous_qty=previous_qty,
-                    added_qty=add_qty,
-                    total_qty=new_qty,
-                    unit_cost=unit_cost,
-                    total_cost=total_cost,
-                    reference=(request.POST.get("reference") or "").strip()[:100],
-                    phone_number=(request.POST.get("phone_number") or "").strip()[:20] or None,
-                )
+                with db_transaction.atomic():
+                    if Product.objects.filter(pk=obj.pk, qty=previous_qty).update(qty=F("qty") + add_qty) != 1:
+                        raise ValueError("Stock changed. Please try again.")
+    
+                    InventoryHistory.objects.create(
+                        product=obj,
+                        added_by=request.user,
+                        previous_qty=previous_qty,
+                        added_qty=add_qty,
+                        total_qty=new_qty,
+                        unit_cost=unit_cost,
+                        total_cost=total_cost,
+                        reference=(request.POST.get("reference") or "").strip()[:100],
+                        phone_number=(request.POST.get("phone_number") or "").strip()[:20] or None,
+                    )
 
                 messages.success(
                     request,
@@ -133,7 +145,7 @@ def inventoryAdd(request):
         else:
             messages.error(request, "Please correct the form errors.")
     else:
-        form = AddProduct(initial={"qty": 1})
+        form = AddProduct(initial={"qty": 1, "barcode": request.GET.get("barcode", "")})
 
     context["form"] = form
     return render(request, "addInventory.html", context=context)
@@ -144,33 +156,9 @@ from .models import InventoryHistory
 
 @login_required(login_url="/user/login")
 def inventory_history(request, product_id=None):
-    """
-    Show history of inventory additions. Optional filter by product (?p=ID)
-    """
-    q_prod = product_id or request.GET.get("p")
-    page = request.GET.get("page", 1)
-
-    if q_prod:
-        product = get_object_or_404(Product, pk=int(q_prod))
-        qs = InventoryHistory.objects.filter(product=product).select_related("added_by", "product").order_by("-timestamp")
-    else:
-        product = None
-        qs = InventoryHistory.objects.select_related("added_by", "product").order_by("-timestamp")
-
-    paginator = Paginator(qs, 25)  # 25 rows per page
-    try:
-        history_page = paginator.page(page)
-    except PageNotAnInteger:
-        history_page = paginator.page(1)
-    except EmptyPage:
-        history_page = paginator.page(paginator.num_pages)
-
-    context = {
-        "product": product,
-        "history": history_page,
-        "paginator": paginator,
-    }
-    return render(request, "inventory_history.html", context=context)
+    require_manager(request)
+    from .history_tools import inventory_history as history_view
+    return history_view(request, product_id=product_id)
 
 
 # -----------------------
@@ -178,6 +166,7 @@ def inventory_history(request, product_id=None):
 # -----------------------
 @login_required(login_url="/user/login")
 def stock_adjustment(request):
+    require_manager(request)
     """
     Scanner-friendly page:
       - Step 1: user scans barcode (POST 'action' == 'lookup') -> we find the product and display adjustment form
@@ -198,7 +187,9 @@ def stock_adjustment(request):
             if lookup_form.is_valid():
                 barcode = lookup_form.cleaned_data['barcode'].strip()
                 try:
-                    product = Product.objects.get(barcode=barcode)
+                    product = resolve(barcode)
+                    if product is None:
+                        raise Product.DoesNotExist
                 except Product.DoesNotExist:
                     product = None
                     notFound = True
@@ -263,6 +254,7 @@ from .models import Product, StockAdjustment
 
 @login_required(login_url="/user/login")
 def stock_adjustment_history(request, product_id=None):
+    require_manager(request)
     """
     Show history of stock adjustments. Supports optional product filter (?p=ID or product_id arg)
     and pagination (?page=N). Returns totals and a paginated page object to template.

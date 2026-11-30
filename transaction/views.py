@@ -1539,6 +1539,7 @@ def endTransaction(request, type, value):
 
         if not return_transaction:
             print("endTransaction: addTransaction returned None")
+            request.session["stock_error"] = "Sale not saved. Verify stock quantities and retry. Cart retained."
             return redirect("register")
 
         try:

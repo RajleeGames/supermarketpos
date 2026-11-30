@@ -9,6 +9,8 @@ from django.db.models import F
 from django.utils import timezone as dj_timezone
 
 from inventory.models import Product, PERCENTAGE_VALIDATOR
+from inventory.barcodes import resolve
+from django.core.exceptions import ValidationError
 
 # configure decimal precision
 getcontext().prec = 28
@@ -126,6 +128,7 @@ class transaction(models.Model):
             return Decimal("0.00")
 
     from django.utils import timezone
+    @db_transaction.atomic
     def save(self, *args, **kwargs):
         """
         Save transaction header, compute totals from `products` payload, and create productTransaction rows.
@@ -294,10 +297,11 @@ class transaction(models.Model):
                         except Exception as e_item:
                             # one bad product row should not block others — log and continue
                             print("transaction.save: failed creating productTransaction for item:", product_item, "error:", e_item)
-                            continue
+                            raise
         except Exception as e_create:
             # don't prevent the header from being saved if product rows fail
             print("transaction.save: productTransaction creation failed:", e_create)
+            raise
 
         # ------------------------
         # DEBT handling (SAFE — no duplicate creation)
@@ -377,6 +381,7 @@ class productTransaction(models.Model):
 
     payment_type = models.CharField(max_length=32, null=False, editable=False)
 
+    @db_transaction.atomic
     def save(self, *args, **kwargs):
         """
         When saving a productTransaction, normalize numeric fields and decrement product qty safely.
@@ -409,14 +414,26 @@ class productTransaction(models.Model):
         except Exception:
             self.qty = 0
 
-        # decrement product qty atomically using F expression (only if product exists)
-        try:
-            if Product.objects.filter(barcode=self.barcode).exists():
-                # Use update() with F() to avoid race conditions
-                Product.objects.filter(barcode=self.barcode).update(qty=F('qty') - (self.qty or 0))
-        except Exception as e:
-            # don't fail save due to stock update issues
-            print("productTransaction.save: failed updating product qty for barcode", self.barcode, "error:", e)
+        # A new sale line and its stock deduction must commit together, exactly once.
+        if self._state.adding:
+            product = resolve(self.barcode)
+            if product is None and '_' in self.barcode:
+                base, suffix = self.barcode.rsplit('_', 1)
+                if suffix.isdigit():
+                    product = resolve(base)
+            if product is None:
+                raise ValidationError(f'Product not found for checkout: {self.barcode}')
+            self.barcode = product.barcode
+            qty = self.qty or 0
+            stock = Product.objects.filter(pk=product.pk)
+            if qty > 0:
+                stock = stock.filter(qty__gte=qty)
+            if stock.update(qty=F('qty') - qty) != 1:
+                raise ValidationError(f'{product.name}: insufficient stock at checkout, requested {qty}.')
+        else:
+            old = type(self).objects.get(pk=self.pk)
+            if old.barcode != self.barcode or old.qty != self.qty:
+                raise ValidationError('Historical sale quantity and barcode cannot be edited directly.')
 
         return super().save(*args, **kwargs)
 

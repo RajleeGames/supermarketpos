@@ -1,0 +1,12 @@
+from django.conf import settings
+from django.db import migrations, models
+import django.db.models.deletion as deletion
+
+class Migration(migrations.Migration):
+    dependencies = [('inventory', '0010_inventoryhistory_reference_and_more'), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]
+    operations = [
+        migrations.CreateModel(name='StockCountSession', fields=[('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')), ('title',models.CharField(max_length=120)), ('created_at',models.DateTimeField(auto_now_add=True)), ('closed_at',models.DateTimeField(blank=True,null=True)), ('created_by',models.ForeignKey(on_delete=deletion.PROTECT,related_name='+',to=settings.AUTH_USER_MODEL))], options={'ordering':['-created_at']}),
+        migrations.CreateModel(name='StockCountLine', fields=[('id',models.BigAutoField(auto_created=True,primary_key=True,serialize=False,verbose_name='ID')),('expected',models.IntegerField(blank=True,null=True)),('actual',models.PositiveIntegerField(blank=True,null=True)),('counted_at',models.DateTimeField(blank=True,null=True)),('reviewed_at',models.DateTimeField(blank=True,null=True)),('reason',models.TextField(blank=True)),('before',models.IntegerField(blank=True,null=True)),('after',models.IntegerField(blank=True,null=True)),('session',models.ForeignKey(on_delete=deletion.PROTECT,related_name='lines',to='inventory.stockcountsession')),('product',models.ForeignKey(on_delete=deletion.PROTECT,to='inventory.product')),('counted_by',models.ForeignKey(blank=True,null=True,on_delete=deletion.PROTECT,related_name='+',to=settings.AUTH_USER_MODEL)),('reviewed_by',models.ForeignKey(blank=True,null=True,on_delete=deletion.PROTECT,related_name='+',to=settings.AUTH_USER_MODEL))]),
+        migrations.AddConstraint(model_name='stockcountline',constraint=models.UniqueConstraint(fields=('session','product'),name='unique_stock_count_product')),
+        migrations.CreateModel(name='StockCountEvent',fields=[('id',models.BigAutoField(auto_created=True,primary_key=True,serialize=False,verbose_name='ID')),('created_at',models.DateTimeField(auto_now_add=True)),('expected',models.IntegerField()),('actual',models.PositiveIntegerField()),('line',models.ForeignKey(on_delete=deletion.PROTECT,related_name='events',to='inventory.stockcountline')),('actor',models.ForeignKey(on_delete=deletion.PROTECT,related_name='+',to=settings.AUTH_USER_MODEL))]),
+    ]

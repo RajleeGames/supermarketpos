@@ -41,89 +41,7 @@ def fmt_amount(value):
 # Barcode helpers
 # ============================================================
 
-def clean_barcode(value):
-    """
-    Scanner-safe barcode cleaner.
-
-    Fixes:
-    - barcode with spaces
-    - barcode with tabs/newlines
-    - hidden control characters
-    - Excel-style 12345.0
-    """
-    raw = str(value or "")
-
-    raw = raw.strip()
-    raw = raw.replace("\r", "")
-    raw = raw.replace("\n", "")
-    raw = raw.replace("\t", "")
-    raw = raw.replace(" ", "")
-
-    # Remove non-printable scanner/control characters
-    raw = "".join(ch for ch in raw if ch.isprintable())
-
-    # Remove common scanner separators
-    raw = raw.replace("\ufeff", "")
-    raw = raw.replace("\u200b", "")
-    raw = raw.replace("\u200c", "")
-    raw = raw.replace("\u200d", "")
-
-    # Excel issue: 123456.0
-    if raw.endswith(".0") and raw[:-2].isdigit():
-        raw = raw[:-2]
-
-    return raw
-
-
-def clean_barcode_for_compare(value):
-    """
-    More aggressive version for comparing DB barcode vs scanned barcode.
-    Keeps letters and numbers only.
-    """
-    raw = clean_barcode(value)
-    return re.sub(r"[^A-Za-z0-9]", "", raw).upper()
-
-
-def find_product_by_barcode(barcode):
-    """
-    Forgiving barcode lookup.
-
-    Steps:
-    1. Clean scanner input.
-    2. Exact match.
-    3. Case-insensitive match.
-    4. Compare normalized stored barcodes.
-    """
-    barcode = clean_barcode(barcode)
-
-    if not barcode:
-        return None
-
-    product = Product.objects.filter(barcode=barcode).first()
-    if product:
-        return product
-
-    product = Product.objects.filter(barcode__iexact=barcode).first()
-    if product:
-        return product
-
-    # If barcode is numeric, sometimes leading zero may be removed by scanner/Excel.
-    # Try both normal and zero-stripped comparison carefully.
-    normalized_scanned = clean_barcode_for_compare(barcode)
-    normalized_no_leading_zero = normalized_scanned.lstrip("0")
-
-    candidates = Product.objects.filter(barcode__icontains=barcode[:6])[:50] if len(barcode) >= 6 else Product.objects.all()[:200]
-
-    for p in candidates:
-        db_norm = clean_barcode_for_compare(getattr(p, "barcode", ""))
-
-        if db_norm == normalized_scanned:
-            return p
-
-        if normalized_no_leading_zero and db_norm.lstrip("0") == normalized_no_leading_zero:
-            return p
-
-    return None
+from inventory.barcodes import canonical as clean_barcode, resolve as find_product_by_barcode
 
 
 # ============================================================
@@ -210,6 +128,9 @@ def _cart_response_payload(cart, barcode=None, item=None, removed=False):
             "name": item.get("name", ""),
             "new_quantity": int(item.get("quantity", 0) or 0),
             "price": str(safe_decimal(item.get("price", 0))),
+            "price_formatted": fmt_amount(item.get("price", 0)),
+            "low_stock": bool(item.get("low_stock", False)),
+            "stock_left": int(item.get("stock_left", 0) or 0),
 
             "line_total": str(safe_decimal(item.get("line_total", 0))),
             "line_tax": str(safe_decimal(item.get("tax_value", 0))),
@@ -390,8 +311,6 @@ def cart_update_quantity(request):
     result = cart.set_quantity(barcode, quantity)
 
     if isinstance(result, dict) and result.get("status") == "error":
-        request.session["stock_error"] = result.get("message", "Failed to update quantity")
-        request.session.modified = True
         return JsonResponse({
             "success": False,
             "error": result.get("message", "Failed to update quantity"),
@@ -444,7 +363,7 @@ def product_search(request):
     Scanner-safe.
     """
     q_raw = request.GET.get("q", "")
-    q = clean_barcode(q_raw)
+    q = str(q_raw).strip()
 
     data = []
 
@@ -477,6 +396,9 @@ def product_search(request):
             "qty": int(getattr(product, "qty", 0) or 0),
         })
 
+    exact = find_product_by_barcode(q)
+    if exact:
+        add_product(exact)
     for product in qs_by_barcode[:limit]:
         add_product(product)
         if len(data) >= limit:
@@ -485,22 +407,6 @@ def product_search(request):
     if len(data) < limit:
         for product in qs_by_name[:limit]:
             add_product(product)
-            if len(data) >= limit:
-                break
-
-    # Normalized fallback for barcode searches
-    if len(data) == 0 and len(q) >= 4:
-        q_norm = clean_barcode_for_compare(q)
-
-        for product in Product.objects.all()[:500]:
-            db_norm = clean_barcode_for_compare(getattr(product, "barcode", ""))
-            name_text = str(getattr(product, "name", "") or "").lower()
-
-            if q_norm and (db_norm.startswith(q_norm) or q_norm in db_norm):
-                add_product(product)
-            elif str(q_raw).strip().lower() in name_text:
-                add_product(product)
-
             if len(data) >= limit:
                 break
 
