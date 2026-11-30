@@ -66,6 +66,7 @@ class ProductAdmin(ImportExportModelAdmin):
 
     list_editable = (
         "sales_price",
+        "qty",
         "low_stock_threshold",
         "is_vat_applicable",
     )
@@ -76,8 +77,10 @@ class ProductAdmin(ImportExportModelAdmin):
 
     readonly_fields = ()
 
-    def get_readonly_fields(self, request, obj=None):
-        return ('qty',) if obj else ()
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == 'qty':
+            kwargs['min_value'] = 0
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
 
     def has_import_permission(self, request):
         # Legacy bulk import bypasses quantity history; use controlled inventory additions.
@@ -87,6 +90,25 @@ class ProductAdmin(ImportExportModelAdmin):
     def save_model(self, request, obj, form, change):
         if change:
             fields = [f.name for f in obj._meta.concrete_fields if not f.primary_key and f.name != 'qty' and f.name in form.changed_data]
+            if 'qty' in form.changed_data:
+                from django.core.exceptions import ValidationError
+                current = Product.objects.select_for_update().get(pk=obj.pk)
+                previous = current.qty
+                target = int(form.cleaned_data['qty'])
+                if target < 0:
+                    raise ValidationError('Stock cannot be negative.')
+                if target != previous:
+                    if Product.objects.filter(pk=obj.pk, qty=previous).update(qty=target) != 1:
+                        raise ValidationError('Stock changed during editing. Refresh and try again.')
+                    # A direct correction is not a new purchase. Store the signed
+                    # delta and both balances, but do not inflate purchase costs.
+                    InventoryHistory.objects.create(
+                        product=obj, added_by=request.user, previous_qty=previous,
+                        added_qty=target - previous, total_qty=target,
+                        unit_cost=0, total_cost=0,
+                        reference='Admin quantity correction',
+                    )
+                obj.qty = target
             if fields:
                 obj.save(update_fields=fields)
         else:

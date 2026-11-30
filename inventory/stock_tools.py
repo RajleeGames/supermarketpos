@@ -76,14 +76,14 @@ def zero_stock(request):
     ctx=page_context(request,qs)
     for p in ctx['page']:
         p.last_sale=productTransaction.objects.filter(barcode=p.barcode,qty__gt=0).aggregate(d=Max('transaction_date_time'))['d']
-        p.last_add=InventoryHistory.objects.filter(product=p).aggregate(d=Max('timestamp'))['d']
+        p.last_add=InventoryHistory.objects.filter(product=p).exclude(reference='Admin quantity correction').aggregate(d=Max('timestamp'))['d']
     return render(request,'inventory/zero_stock.html',dict(ctx,q=q,status=status,department=dept,supplier=supplier,departments=Department.objects.all(),suppliers=Supplier.objects.all(),zero_total=Product.objects.filter(qty=0).count(),negative_total=Product.objects.filter(qty__lt=0).count()))
 
 
 def events_for(p):
     events=[]
     for a in InventoryHistory.objects.filter(product=p).select_related('added_by'):
-        events.append(dict(time=a.timestamp,kind='Stock added' if a.added_qty>=0 else 'Inventory correction',delta=a.added_qty,who=a.added_by,ref=a.reference or '',anchor=a.previous_qty,recorded=a.total_qty,price=a.unit_cost))
+        events.append(dict(time=a.timestamp,kind='Inventory correction' if a.reference=='Admin quantity correction' or a.added_qty<0 else 'Stock added',delta=a.added_qty,who=a.added_by,ref=a.reference or '',anchor=a.previous_qty,recorded=a.total_qty,price='' if a.reference=='Admin quantity correction' else a.unit_cost))
     # Use exact stored historical barcode only; cleaned aliases only if unambiguous.
     codes=[p.barcode]; normalized=clean(p.barcode)
     if normalized!=p.barcode and getattr(resolve(normalized),'pk',None)==p.pk: codes.append(normalized)

@@ -25,7 +25,7 @@ def inventory_history(request, product_id=None):
             raise Http404('Invalid product.')
         product = get_object_or_404(Product, pk=product_id)
 
-    qs = InventoryHistory.objects.select_related('product', 'added_by').order_by('-timestamp', '-pk')
+    qs = InventoryHistory.objects.exclude(reference='Admin quantity correction').select_related('product', 'added_by').order_by('-timestamp', '-pk')
     if product:
         qs = qs.filter(product=product)
     if q:
